@@ -18,6 +18,7 @@ class PlaylistSong:
     album: str
     title: str
     album_id: int
+    artist_id: int | None = None
 
     def __str__(self):
         return f"{self.id:>3}: {self.artist} - {self.album}: {self.title}"
@@ -28,6 +29,19 @@ class PlaylistInfo:
     """Container for playlist data"""
 
     songs: list[PlaylistSong]
+
+    @property
+    def artist_ids_by_name(self) -> dict[str, int]:
+        """Map casefolded artist names to TIDAL artist IDs.
+
+        The first ID for a name wins, matching the queue's display artist.
+        Songs without an ``artistid`` are omitted.
+        """
+        artist_ids: dict[str, int] = {}
+        for song in self.songs:
+            if song.artist_id is not None:
+                artist_ids.setdefault(song.artist.casefold(), song.artist_id)
+        return artist_ids
 
     def get_songs_by_album_id(self, album_id: int) -> list[PlaylistSong]:
         """Get all songs from a specific album"""
@@ -168,23 +182,61 @@ class PlaylistService:
         if obj is None:
             raise BlueOSError("Could not parse BlueOS playlist response")
 
-        # Extract all required fields: id, artist, album, title, albumid
-        songs_data = jmespath.search("playlist.song[].[id, art, alb, title, albumid]", obj)
+        songs_node = jmespath.search("playlist.song", obj)
+        if isinstance(songs_node, dict):
+            # xmltodict collapses a single <song> into a mapping.
+            songs_node = [songs_node]
+        if not isinstance(songs_node, list):
+            return PlaylistInfo(songs=[])
 
+        songs_data = [
+            [
+                song.get("id"),
+                song.get("art"),
+                song.get("alb"),
+                song.get("title"),
+                song.get("albumid"),
+                song.get("artistid"),
+            ]
+            for song in songs_node
+            if isinstance(song, dict)
+        ]
         if not songs_data:
             return PlaylistInfo(songs=[])
 
         songs = []
         for song_data in songs_data:
-            if len(song_data) >= 5:  # Ensure we have all required fields
-                song = PlaylistSong(
-                    id=int(song_data[0]),
+            if len(song_data) < 5 or song_data[0] is None:
+                continue
+            try:
+                song_id = int(song_data[0])
+            except (TypeError, ValueError):
+                continue
+
+            album_id_value = song_data[4]
+            try:
+                album_db_id = int(album_id_value) if album_id_value else 0
+            except (TypeError, ValueError):
+                album_db_id = 0
+
+            artist_id: int | None = None
+            artist_id_value = song_data[5] if len(song_data) >= 6 else None
+            if artist_id_value:
+                try:
+                    artist_id = int(artist_id_value)
+                except (TypeError, ValueError):
+                    artist_id = None
+
+            songs.append(
+                PlaylistSong(
+                    id=song_id,
                     artist=song_data[1] or "",
                     album=song_data[2] or "",
                     title=song_data[3] or "",
-                    album_id=int(song_data[4]) if song_data[4] else 0,
+                    album_id=album_db_id,
+                    artist_id=artist_id,
                 )
-                songs.append(song)
+            )
 
         return PlaylistInfo(songs=songs)
 
