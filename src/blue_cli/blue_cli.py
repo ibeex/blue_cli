@@ -104,15 +104,16 @@ def add_list(blue: BlueSound):
 @cli.command()
 @click.option("--all", "-a", is_flag=True, help="Clean all queue")
 @click.option("--pick", "-p", is_flag=True, help="Interactive album picker for removal")
+@click.option("--song", "-s", is_flag=True, help="Clean until current song (old behaviour)")
 @with_blue_service
-def cleanup(blue: BlueSound, all, pick):
-    """Delete songs from queue until current song"""
+def cleanup(blue: BlueSound, all, pick, song):
+    """Delete songs from queue until current album"""
     if all:
         blue.cleanup_all()
     elif pick:
         blue.cleanup_pick()
     else:
-        blue.cleanup()
+        blue.cleanup(until_song=song)
 
 
 @cli.command()

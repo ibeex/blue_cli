@@ -247,17 +247,30 @@ class BluesoundBaseClient:
             raise BlueOSError("No song is currently playing")
         return song
 
-    def cleanup(self):
+    def cleanup(self, until_song: bool = False):
+        """Remove queued songs before the current album (or current song)."""
+        status = self.current_song_id()
+        playlist = self.playlist_service.get_playlist()
+        current = playlist.find_song_by_id(status.song_id)
+        if current is None:
+            raise BlueOSError(f"Current song {status.song_id} is not in the queue")
+
+        if until_song:
+            target_index = next(i for i, song in enumerate(playlist.songs) if song.id == current.id)
+        else:
+            target_index = next(
+                i for i, song in enumerate(playlist.songs) if song.album_id == current.album_id
+            )
+
+        if target_index == 0:
+            rprint("Queue already starts at the current album.")
+            return
+
         with Progress(console=console) as progress:
-            song = self.current_song_id()
-            rprint(f"Queue played {song.song_id} songs.")
-            task = progress.add_task(f"[green]Cleaning {song.song_id} ...", total=song.song_id)
+            task = progress.add_task(f"[green]Cleaning {target_index} ...", total=target_index)
             while not progress.finished:
-                song = self.current_song_id()
-                progress.update(task, advance=1, description=f"[green]Cleaning {song.song_id} ...")
-                if song.song_id == 0:
-                    break
                 self._make_request("Delete", params={"id": 0})
+                progress.advance(task)
         rprint("Queue cleaned up.")
 
     def get_queue_albums(self) -> list[tuple[str, str, int, int]]:
